@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "edge-predictive-maintenance"
+version = "0.1.0"
+description = "Vibration-based anomaly detection that runs on an ESP32, with a Python reference implementation and fault simulator"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Harris" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+vibemon-demo = "vibemon.demo:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vibemon"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
