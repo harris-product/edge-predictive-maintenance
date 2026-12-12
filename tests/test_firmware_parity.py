@@ -1,0 +1,51 @@
+"""The ESP32's C++ must agree with the Python reference.
+
+Compiles firmware/include/features.h on the host with g++ and feeds both
+implementations the same simulated windows.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from vibemon.detector import Detector
+from vibemon.features import FEATURE_NAMES, extract
+from vibemon.synth import Machine
+
+ROOT = Path(__file__).parent.parent
+SRC = ROOT / "firmware" / "test_host" / "features_test.cpp"
+
+pytestmark = pytest.mark.skipif(shutil.which("g++") is None, reason="needs g++")
+
+
+@pytest.fixture(scope="module")
+def binary(tmp_path_factory):
+    out = tmp_path_factory.mktemp("fw") / "features_test"
+    subprocess.run(["g++", "-std=c++17", "-O2", str(SRC), "-o", str(out)], check=True)
+    return out
+
+
+def test_features_and_scores_match_python(binary):
+    m = Machine(seed=7)
+    baseline = [m.window().astype(np.float32) for _ in range(20)]
+    tests = [m.window(f, 1.0).astype(np.float32)
+             for f in ("healthy", "imbalance", "misalignment", "bearing", "looseness")]
+    lines = [f"{len(baseline)} {len(baseline[0])}"]
+    lines += [" ".join(f"{v:.7g}" for v in w) for w in baseline + tests]
+    res = subprocess.run([str(binary)], input="\n".join(lines), capture_output=True,
+                         text=True, check=True)
+    rows = [list(map(float, r.split())) for r in res.stdout.strip().splitlines()]
+
+    py_base = [extract(w) for w in baseline]
+    det = Detector().fit(py_base)
+    for w, row in zip(baseline + tests, rows, strict=True):
+        f = extract(w)
+        np.testing.assert_allclose(row[:7], f.values, rtol=2e-3, atol=1e-7,
+                                   err_msg=str(FEATURE_NAMES))
+    for w, row in zip(tests, rows[len(baseline):], strict=True):
+        score, driver = det.score(extract(w))
+        assert row[7] == pytest.approx(score, rel=2e-2)
+        assert FEATURE_NAMES[int(row[8])] == driver
