@@ -4,7 +4,7 @@
 
 Unplanned downtime usually starts as a change in vibration weeks before anything breaks. Vibration monitoring is normally an expensive, specialist install. This project does the core of it on an ESP32 with an MPU6050 accelerometer: sample at 1 kHz, compute vibration features on the device, learn a baseline from the machine running normally, and publish an alarm over MQTT, with a hint at the likely cause, when it departs from that baseline for long enough.
 
-> **Status:** MVP. The detection algorithm works on simulated faults, and the ESP32's C++ maths is compiled and checked against the Python reference in CI. The sketch hasn't been flashed to a board or bolted to a real machine yet. That's the next step. See [PRD](docs/PRD.md).
+> **Status:** MVP. The detection algorithm works on simulated faults, the ESP32's C++ maths is checked against the Python reference in CI, and the full sketch builds for the ESP32 in CI. It hasn't been flashed to a board or bolted to a real machine yet. That's the next step. See [PRD](docs/PRD.md).
 
 ## How it works
 
