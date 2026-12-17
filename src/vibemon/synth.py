@@ -48,3 +48,7 @@ class Machine:
                 tail = np.arange(n - k) / fs
                 x[k:] += 0.2 * s * np.exp(-tail * 400) * np.sin(2 * np.pi * 350 * tail)
         return x + 1.0  # gravity on the z axis; features remove DC
+
+    def stopped_window(self, n: int = WINDOW) -> np.ndarray:
+        """Machine switched off: just the sensor's own noise floor and gravity."""
+        return self.rng.normal(0, 0.004, n) + 1.0

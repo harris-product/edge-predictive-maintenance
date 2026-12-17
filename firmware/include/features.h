@@ -86,6 +86,7 @@ class Detector {
  public:
   float threshold = 6.0f;
   int consecutive = 3;
+  float idle_ratio = 0.2f;  // RMS below this fraction of baseline RMS = machine stopped
 
   bool trained() const { return trained_; }
 
@@ -114,8 +115,18 @@ class Detector {
     return best;
   }
 
-  // Updates the alarm streak; returns true while alarming.
+  // True when overall vibration is so far below baseline the machine is likely off.
+  bool idle(const Features x) const { return x[0] < idle_ratio * median_[0]; }
+
+  // Updates the alarm streak; returns true while alarming. An idle window never
+  // alarms and resets the streak (a stop is not a fault).
   bool update(const Features x, float* score_out, int* driver) {
+    if (idle(x)) {
+      streak_ = 0;
+      *score_out = 0.0f;
+      *driver = 0;
+      return false;
+    }
     *score_out = score(x, driver);
     streak_ = *score_out > threshold ? streak_ + 1 : 0;
     return streak_ >= consecutive;

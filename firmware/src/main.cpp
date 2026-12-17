@@ -4,6 +4,7 @@
 // 2. Learns a baseline from the first kBaselineWindows windows (machine running normally)
 //    and stores it in flash, so it survives reboots.
 // 3. Scores each new window and publishes features, score and alarm state over MQTT.
+//    Windows far quieter than the baseline are reported as "idle" (machine off), not scored.
 //
 // Hold the BOOT button during power-up to forget the baseline and relearn.
 //
@@ -93,9 +94,12 @@ bool loadBaseline() {
 }
 
 void publish(const Features f, float score, int driver, bool alarm) {
+  const char* state = !detector.trained() ? "learning"
+                      : detector.idle(f)  ? "idle"
+                      : alarm             ? "alarm"
+                                          : "ok";
   char msg[384];
-  int n = snprintf(msg, sizeof(msg), "{\"state\":\"%s\"",
-                   !detector.trained() ? "learning" : (alarm ? "alarm" : "ok"));
+  int n = snprintf(msg, sizeof(msg), "{\"state\":\"%s\"", state);
   for (std::size_t i = 0; i < kNumFeatures; ++i) {
     n += snprintf(msg + n, sizeof(msg) - n, ",\"%s\":%.5g", kFeatureNames[i], f[i]);
   }

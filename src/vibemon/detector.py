@@ -4,6 +4,10 @@ No labelled fault data needed: the detector learns a baseline from the
 machine running normally (robust median / MAD per feature), scores each
 new window by its largest deviation, and only alarms when that holds for
 several windows in a row, so one bump doesn't page anyone.
+
+A machine that has been switched off is not a fault. When overall vibration
+drops well below the healthy baseline, the window is reported as idle and
+never counts towards an alarm.
 """
 
 from __future__ import annotations
@@ -32,12 +36,14 @@ class Verdict:
     driver: str
     alarm: bool
     hint: str | None
+    idle: bool = False
 
 
 @dataclass
 class Detector:
     threshold: float = 6.0  # robust z-score
     consecutive: int = 3  # windows above threshold before alarming
+    idle_ratio: float = 0.2  # RMS below this fraction of baseline RMS = machine stopped
     median: np.ndarray | None = None
     scale: np.ndarray | None = None
     _streak: int = field(default=0, init=False)
@@ -61,9 +67,17 @@ class Detector:
         i = int(np.argmax(z))
         return float(z[i]), FEATURE_NAMES[i]
 
+    def is_idle(self, f: Features) -> bool:
+        """True when overall vibration is so far below baseline the machine is likely off."""
+        return bool(f.values[0] < self.idle_ratio * self.median[0])
+
     def update(self, f: Features) -> Verdict:
         if not self.trained:
             raise RuntimeError("Detector has no baseline yet")
+        if self.is_idle(f):
+            # A stop is not a fault, and it breaks any run of high windows.
+            self._streak = 0
+            return Verdict(0.0, "rms", False, None, idle=True)
         s, driver = self.score(f)
         self._streak = self._streak + 1 if s > self.threshold else 0
         alarm = self._streak >= self.consecutive

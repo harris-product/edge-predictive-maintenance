@@ -34,7 +34,7 @@ int main() {
       if (baseline.size() == nb) det.fit(baseline);
     } else {
       int driver = -1;
-      std::cout << det.score(f, &driver) << ' ' << driver;
+      std::cout << det.score(f, &driver) << ' ' << driver << ' ' << det.idle(f);
     }
     std::cout << '\n';
     ++idx;
