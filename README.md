@@ -13,9 +13,12 @@ MPU6050 ──I²C 1 kHz──► ESP32: 1024-sample window
                           ├─ features: RMS, crest factor, kurtosis, energy in 4 frequency bands
                           ├─ first ~60 windows: learn baseline (median, MAD), save to flash
                           └─ after that: robust z-score per feature → alarm after 3 windows in a row
+                                     (machine stopped? state "idle", never an alarm)
                                      │
                                      └──MQTT──► vibemon/motor1 {state, features, score, driver}
 ```
+
+`state` is `learning`, `ok`, `alarm` or `idle`. Idle means overall vibration has dropped below 20% of the baseline RMS, which almost always means the machine has been switched off. Idle windows aren't scored and reset the alarm count, so a planned stop doesn't page anyone.
 
 No labelled fault data is needed. The detector only learns "normal" and flags sustained departures. The feature that moved most gives a first hint at the cause:
 
@@ -34,7 +37,7 @@ These are indicative hints, not a diagnosis. A vibration analyst still confirms.
 git clone https://github.com/harris-product/edge-predictive-maintenance
 cd edge-predictive-maintenance
 pip install -e ".[dev]"
-pytest                          # 10 tests, including C++/Python parity (needs g++)
+pytest                          # 13 tests, including C++/Python parity (needs g++)
 vibemon-demo --fault bearing    # also: imbalance, misalignment, looseness
 ```
 

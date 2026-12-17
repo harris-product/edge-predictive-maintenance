@@ -60,3 +60,33 @@ def test_needs_baseline():
         Detector().fit([])
     with pytest.raises(RuntimeError):
         Detector().update(extract(Machine().window()))
+
+
+def test_stopped_machine_is_idle_not_alarm():
+    m, det = trained()
+    stopped = extract(m.stopped_window())
+    # Without the idle check this window would score far over threshold.
+    assert det.score(stopped)[0] > det.threshold
+    verdicts = [det.update(extract(m.stopped_window())) for _ in range(20)]
+    assert all(v.idle and not v.alarm and v.hint is None for v in verdicts)
+    # Starting back up is healthy again, not idle.
+    v = det.update(extract(m.window()))
+    assert not v.idle and not v.alarm
+
+
+def test_stop_resets_alarm_streak():
+    m, det = trained()
+    for _ in range(det.consecutive - 1):
+        assert not det.update(extract(m.window("bearing", 1.0))).alarm
+    assert det.update(extract(m.stopped_window())).idle
+    for _ in range(det.consecutive - 1):
+        assert not det.update(extract(m.window("bearing", 1.0))).alarm
+    assert det.update(extract(m.window("bearing", 1.0))).alarm
+
+
+def test_idle_can_be_disabled():
+    m, det = trained()
+    det.idle_ratio = 0.0
+    verdicts = [det.update(extract(m.stopped_window())) for _ in range(det.consecutive)]
+    assert not any(v.idle for v in verdicts)
+    assert verdicts[-1].alarm
