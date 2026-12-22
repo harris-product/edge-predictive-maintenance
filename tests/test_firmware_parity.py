@@ -31,9 +31,12 @@ def binary(tmp_path_factory):
 def test_features_and_scores_match_python(binary):
     m = Machine(seed=7)
     baseline = [m.window().astype(np.float32) for _ in range(20)]
+    # A dropout during learning: both sides must leave it out of the baseline.
+    baseline[5] = m.dead_sensor_window().astype(np.float32)
     tests = [m.window(f, 1.0).astype(np.float32)
              for f in ("healthy", "imbalance", "misalignment", "bearing", "looseness")]
     tests.append(m.stopped_window().astype(np.float32))
+    tests.append(m.dead_sensor_window().astype(np.float32))
     lines = [f"{len(baseline)} {len(baseline[0])}"]
     lines += [" ".join(f"{v:.7g}" for v in w) for w in baseline + tests]
     res = subprocess.run([str(binary)], input="\n".join(lines), capture_output=True,
@@ -51,4 +54,7 @@ def test_features_and_scores_match_python(binary):
         assert row[7] == pytest.approx(score, rel=2e-2)
         assert FEATURE_NAMES[int(row[8])] == driver
         assert bool(row[9]) == det.is_idle(extract(w))
-    assert rows[-1][9] == 1, "stopped window should be idle in C++ too"
+        assert bool(row[10]) == det.is_sensor_fault(extract(w))
+    assert rows[-2][9] == 1, "stopped window should be idle in C++ too"
+    assert rows[-2][10] == 0, "stopped window is not a sensor fault"
+    assert rows[-1][10] == 1, "flat-lined window should be a sensor fault in C++ too"

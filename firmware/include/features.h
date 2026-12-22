@@ -87,19 +87,27 @@ class Detector {
   float threshold = 6.0f;
   int consecutive = 3;
   float idle_ratio = 0.2f;  // RMS below this fraction of baseline RMS = machine stopped
+  float flat_rms = 5e-4f;   // RMS (g) below this = flat-lined sensor (noise floor is ~4 mg)
 
   bool trained() const { return trained_; }
 
-  void fit(const std::vector<std::vector<float>>& baseline) {
+  // Learns the baseline, ignoring flat-lined (sensor fault) windows. Returns false,
+  // and stays untrained, if fewer than 10 usable windows remain.
+  bool fit(const std::vector<std::vector<float>>& baseline) {
+    std::vector<const std::vector<float>*> usable;
+    for (const auto& row : baseline)
+      if (!sensor_fault(row.data())) usable.push_back(&row);
+    if (usable.size() < 10) return false;
     for (std::size_t f = 0; f < kNumFeatures; ++f) {
       std::vector<float> col;
-      for (const auto& row : baseline) col.push_back(row[f]);
+      for (const auto* row : usable) col.push_back((*row)[f]);
       median_[f] = median(col);
       for (auto& v : col) v = std::fabs(v - median_[f]);
       const float mad = median(col) * 1.4826f;
       scale_[f] = std::max(mad, 0.05f * std::fabs(median_[f]) + 1e-9f);
     }
     trained_ = true;
+    return true;
   }
 
   // Returns the score; sets driver to the index of the feature with the largest deviation.
@@ -115,13 +123,17 @@ class Detector {
     return best;
   }
 
+  // True when the signal is flatter than any working sensor: no data, not a quiet machine.
+  // Needs no baseline, so it also guards the learning phase.
+  bool sensor_fault(const float* x) const { return x[0] < flat_rms; }
+
   // True when overall vibration is so far below baseline the machine is likely off.
   bool idle(const Features x) const { return x[0] < idle_ratio * median_[0]; }
 
-  // Updates the alarm streak; returns true while alarming. An idle window never
-  // alarms and resets the streak (a stop is not a fault).
+  // Updates the alarm streak; returns true while alarming. A sensor-fault or idle
+  // window never alarms and resets the streak (no data and a stop are not faults).
   bool update(const Features x, float* score_out, int* driver) {
-    if (idle(x)) {
+    if (sensor_fault(x) || idle(x)) {
       streak_ = 0;
       *score_out = 0.0f;
       *driver = 0;
@@ -131,6 +143,8 @@ class Detector {
     streak_ = *score_out > threshold ? streak_ + 1 : 0;
     return streak_ >= consecutive;
   }
+
+  void reset_streak() { streak_ = 0; }
 
   const float* medians() const { return median_; }
   const float* scales() const { return scale_; }

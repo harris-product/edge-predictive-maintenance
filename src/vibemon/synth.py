@@ -52,3 +52,12 @@ class Machine:
     def stopped_window(self, n: int = WINDOW) -> np.ndarray:
         """Machine switched off: just the sensor's own noise floor and gravity."""
         return self.rng.normal(0, 0.004, n) + 1.0
+
+    def dead_sensor_window(self, n: int = WINDOW, raw: int = -1) -> np.ndarray:
+        """Sensor not answering: every read returns the same raw value.
+
+        With the bus floating, Wire.read() gives -1, so the ESP32 sees raw -1
+        (-1/8192 g at +/-4 g) on every sample. An MPU6050 that browned out and
+        restarted asleep reads 0 instead; pass raw=0 for that.
+        """
+        return np.full(n, raw / 8192.0)

@@ -8,6 +8,11 @@ several windows in a row, so one bump doesn't page anyone.
 A machine that has been switched off is not a fault. When overall vibration
 drops well below the healthy baseline, the window is reported as idle and
 never counts towards an alarm.
+
+A sensor that has come loose, lost power or stopped answering on I2C returns
+the same value every sample. That isn't a quiet machine, it's no data, so a
+window flatter than the sensor's own noise floor is reported as a sensor
+fault. Those windows are also kept out of the baseline.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ class Verdict:
     alarm: bool
     hint: str | None
     idle: bool = False
+    sensor_fault: bool = False
 
 
 @dataclass
@@ -44,6 +50,9 @@ class Detector:
     threshold: float = 6.0  # robust z-score
     consecutive: int = 3  # windows above threshold before alarming
     idle_ratio: float = 0.2  # RMS below this fraction of baseline RMS = machine stopped
+    # RMS (g) below this = flat-lined sensor. The MPU6050's own noise floor is ~4 mg RMS,
+    # so a working sensor on a stopped machine stays well above it.
+    flat_rms: float = 5e-4
     median: np.ndarray | None = None
     scale: np.ndarray | None = None
     _streak: int = field(default=0, init=False)
@@ -53,9 +62,14 @@ class Detector:
         return self.median is not None
 
     def fit(self, baseline: list[Features]) -> Detector:
-        if len(baseline) < 10:
-            raise ValueError("Need at least 10 healthy windows to learn a baseline")
-        X = np.stack([f.values for f in baseline])
+        usable = [f for f in baseline if not self.is_sensor_fault(f)]
+        if len(usable) < 10:
+            dropped = len(baseline) - len(usable)
+            extra = f" ({dropped} dropped as sensor faults)" if dropped else ""
+            raise ValueError(
+                f"Need at least 10 healthy windows to learn a baseline, got {len(usable)}{extra}"
+            )
+        X = np.stack([f.values for f in usable])
         self.median = np.median(X, axis=0)
         mad = np.median(np.abs(X - self.median), axis=0) * 1.4826
         # Floor the scale so a very quiet feature doesn't make tiny changes look huge.
@@ -67,6 +81,10 @@ class Detector:
         i = int(np.argmax(z))
         return float(z[i]), FEATURE_NAMES[i]
 
+    def is_sensor_fault(self, f: Features) -> bool:
+        """True when the signal is flatter than any working sensor: no data, not a quiet machine."""
+        return bool(f.values[0] < self.flat_rms)
+
     def is_idle(self, f: Features) -> bool:
         """True when overall vibration is so far below baseline the machine is likely off."""
         return bool(f.values[0] < self.idle_ratio * self.median[0])
@@ -74,6 +92,10 @@ class Detector:
     def update(self, f: Features) -> Verdict:
         if not self.trained:
             raise RuntimeError("Detector has no baseline yet")
+        if self.is_sensor_fault(f):
+            # No data says nothing about the machine; don't let it count either way.
+            self._streak = 0
+            return Verdict(0.0, "rms", False, None, sensor_fault=True)
         if self.is_idle(f):
             # A stop is not a fault, and it breaks any run of high windows.
             self._streak = 0
