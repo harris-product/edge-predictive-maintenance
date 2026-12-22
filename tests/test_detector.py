@@ -90,3 +90,43 @@ def test_idle_can_be_disabled():
     verdicts = [det.update(extract(m.stopped_window())) for _ in range(det.consecutive)]
     assert not any(v.idle for v in verdicts)
     assert verdicts[-1].alarm
+
+
+@pytest.mark.parametrize("raw", [-1, 0])  # bus floating / sensor reset asleep
+def test_dead_sensor_is_sensor_fault_not_idle(raw):
+    m, det = trained()
+    dead = extract(m.dead_sensor_window(raw=raw))
+    # Without the check, a flat-lined sensor reads exactly like a stopped machine.
+    assert det.is_idle(dead)
+    verdicts = [det.update(dead) for _ in range(10)]
+    assert all(v.sensor_fault and not v.idle and not v.alarm for v in verdicts)
+    # A working sensor on a stopped machine is still idle, not a fault.
+    v = det.update(extract(m.stopped_window()))
+    assert v.idle and not v.sensor_fault
+
+
+def test_sensor_fault_resets_alarm_streak():
+    m, det = trained()
+    for _ in range(det.consecutive - 1):
+        assert not det.update(extract(m.window("bearing", 1.0))).alarm
+    assert det.update(extract(m.dead_sensor_window())).sensor_fault
+    assert not det.update(extract(m.window("bearing", 1.0))).alarm
+
+
+def test_baseline_ignores_dead_sensor_windows():
+    m = Machine(seed=2)
+    healthy = [extract(m.window()) for _ in range(30)]
+    clean = Detector().fit(healthy)
+    # A sensor that dropped out for a third of the learning phase.
+    mixed = healthy[:10] + [extract(m.dead_sensor_window())] * 15 + healthy[10:]
+    det = Detector().fit(mixed)
+    np.testing.assert_allclose(det.median, clean.median)
+    np.testing.assert_allclose(det.scale, clean.scale)
+
+
+def test_baseline_of_mostly_dead_sensor_is_refused():
+    m = Machine()
+    windows = [extract(m.window()) for _ in range(5)]
+    windows += [extract(m.dead_sensor_window()) for _ in range(55)]
+    with pytest.raises(ValueError, match="55 dropped as sensor faults"):
+        Detector().fit(windows)

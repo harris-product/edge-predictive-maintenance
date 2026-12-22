@@ -3,7 +3,8 @@
 // stdin:  first line "B N" = number of baseline windows and window length,
 //         then B baseline windows, then any number of test windows,
 //         one window per line as space-separated floats.
-// stdout: one line per window: 7 features, then for test windows the score and driver index.
+// stdout: one line per window: 7 features, then for test windows the score, driver index,
+//         idle flag and sensor-fault flag.
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -31,10 +32,14 @@ int main() {
     for (std::size_t i = 0; i < vibemon::kNumFeatures; ++i) std::cout << f[i] << ' ';
     if (idx < nb) {
       baseline.emplace_back(f, f + vibemon::kNumFeatures);
-      if (baseline.size() == nb) det.fit(baseline);
+      if (baseline.size() == nb && !det.fit(baseline)) {
+        std::cerr << "fit failed: fewer than 10 usable baseline windows\n";
+        return 1;
+      }
     } else {
       int driver = -1;
-      std::cout << det.score(f, &driver) << ' ' << driver << ' ' << det.idle(f);
+      std::cout << det.score(f, &driver) << ' ' << driver << ' ' << det.idle(f) << ' '
+                << det.sensor_fault(f);
     }
     std::cout << '\n';
     ++idx;
