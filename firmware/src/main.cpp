@@ -4,6 +4,8 @@
 // 2. Learns a baseline from the first kBaselineWindows windows (machine running normally)
 //    and stores it in flash, so it survives reboots.
 // 3. Scores each new window and publishes features, score and alarm state over MQTT.
+//    An alarm holds until the score has been back below a lower clear threshold for a few
+//    windows, so a fault hovering near the threshold doesn't flap between alarm and ok.
 //    Windows far quieter than the baseline are reported as "idle" (machine off), not scored.
 //    A flat-lined signal or failed I2C reads are reported as "sensor_fault": never scored,
 //    never learned from, and the MPU6050 is re-initialised in case it reset asleep.
@@ -161,7 +163,7 @@ void loop() {
   bool alarm = false;
   const bool sensor_fault = i2c_errors > kMaxI2cErrors || detector.sensor_fault(f);
   if (sensor_fault) {
-    // No data: don't learn from it or score it, and break any run of high windows.
+    // No data: don't learn from it or score it; break any run of high windows, clear any alarm.
     // Wake the sensor in case it browned out and restarted asleep (it then reads 0).
     detector.reset_streak();
     mpuConfigure();

@@ -13,6 +13,7 @@ MPU6050 ──I²C 1 kHz──► ESP32: 1024-sample window
                           ├─ features: RMS, crest factor, kurtosis, energy in 4 frequency bands
                           ├─ first ~60 windows: learn baseline (median, MAD), save to flash
                           └─ after that: robust z-score per feature → alarm after 3 windows in a row
+                                     (holds until 3 windows in a row score back below 4.5)
                                      (machine stopped? state "idle", never an alarm)
                                      (sensor flat-lined or not answering? "sensor_fault")
                                      │
@@ -20,6 +21,8 @@ MPU6050 ──I²C 1 kHz──► ESP32: 1024-sample window
 ```
 
 `state` is `learning`, `ok`, `alarm`, `idle` or `sensor_fault`. Idle means overall vibration has dropped below 20% of the baseline RMS, which almost always means the machine has been switched off. Idle windows aren't scored and reset the alarm count, so a planned stop doesn't page anyone.
+
+An alarm clears with hysteresis: once raised (score above 6 for 3 windows), it stays up until the score has been below 4.5 for 3 windows in a row. A fault that hovers around the threshold, or dips for a window, is one alarm, not a new one every few seconds. A stop or a sensor fault clears it; if the fault is still there when the machine restarts, it re-alarms within 3 windows.
 
 `sensor_fault` means there's no usable data: the signal is flatter than the MPU6050's own noise floor (a loose wire or a sensor that reset reads the same value every sample), or more than 1% of I²C reads in the window failed. Without this, a dead sensor looks exactly like a stopped machine and the dashboard shows "idle" forever. Fault windows are never scored or learned from, and the ESP32 re-wakes the sensor after each one.
 
@@ -40,7 +43,7 @@ These are indicative hints, not a diagnosis. A vibration analyst still confirms.
 git clone https://github.com/harris-product/edge-predictive-maintenance
 cd edge-predictive-maintenance
 pip install -e ".[dev]"
-pytest                          # 18 tests, including C++/Python parity (needs g++)
+pytest                          # 23 tests, including C++/Python parity (needs g++)
 vibemon-demo --fault bearing    # also: imbalance, misalignment, looseness
 ```
 

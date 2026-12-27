@@ -4,7 +4,8 @@
 //         then B baseline windows, then any number of test windows,
 //         one window per line as space-separated floats.
 // stdout: one line per window: 7 features, then for test windows the score, driver index,
-//         idle flag and sensor-fault flag.
+//         idle flag, sensor-fault flag and alarm flag. Test windows go through
+//         Detector::update() in order, so the alarm flag reflects the whole sequence.
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -39,7 +40,10 @@ int main() {
     } else {
       int driver = -1;
       std::cout << det.score(f, &driver) << ' ' << driver << ' ' << det.idle(f) << ' '
-                << det.sensor_fault(f);
+                << det.sensor_fault(f) << ' ';
+      float s = 0;
+      int d = 0;
+      std::cout << det.update(f, &s, &d);
     }
     std::cout << '\n';
     ++idx;
