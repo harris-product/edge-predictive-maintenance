@@ -85,7 +85,8 @@ inline void extract(const float* x, std::size_t n, float fs, Features out) {
 class Detector {
  public:
   float threshold = 6.0f;
-  int consecutive = 3;
+  int consecutive = 3;          // windows above threshold to alarm, and below clear to clear
+  float clear_threshold = 4.5f;  // a latched alarm clears only once the score stays below this
   float idle_ratio = 0.2f;  // RMS below this fraction of baseline RMS = machine stopped
   float flat_rms = 5e-4f;   // RMS (g) below this = flat-lined sensor (noise floor is ~4 mg)
 
@@ -130,21 +131,39 @@ class Detector {
   // True when overall vibration is so far below baseline the machine is likely off.
   bool idle(const Features x) const { return x[0] < idle_ratio * median_[0]; }
 
-  // Updates the alarm streak; returns true while alarming. A sensor-fault or idle
-  // window never alarms and resets the streak (no data and a stop are not faults).
+  // Updates the alarm state; returns true while alarming. An alarm is raised after
+  // `consecutive` windows above threshold and then held until `consecutive` windows in a
+  // row score below clear_threshold, so a fault near the threshold doesn't flap.
+  // A sensor-fault or idle window never alarms and clears everything (no data and a stop
+  // are not faults; a fault still there on restart re-alarms).
   bool update(const Features x, float* score_out, int* driver) {
     if (sensor_fault(x) || idle(x)) {
-      streak_ = 0;
+      reset_streak();
       *score_out = 0.0f;
       *driver = 0;
       return false;
     }
-    *score_out = score(x, driver);
-    streak_ = *score_out > threshold ? streak_ + 1 : 0;
-    return streak_ >= consecutive;
+    const float s = score(x, driver);
+    *score_out = s;
+    streak_ = s > threshold ? streak_ + 1 : 0;
+    if (!alarm_) {
+      if (streak_ >= consecutive) {
+        alarm_ = true;
+        clear_streak_ = 0;
+      }
+    } else {
+      clear_streak_ = s < clear_threshold ? clear_streak_ + 1 : 0;
+      if (clear_streak_ >= consecutive) reset_streak();
+    }
+    return alarm_;
   }
 
-  void reset_streak() { streak_ = 0; }
+  // Forgets any run of high windows and clears a latched alarm.
+  void reset_streak() {
+    streak_ = 0;
+    clear_streak_ = 0;
+    alarm_ = false;
+  }
 
   const float* medians() const { return median_; }
   const float* scales() const { return scale_; }
@@ -163,7 +182,9 @@ class Detector {
   float median_[kNumFeatures] = {};
   float scale_[kNumFeatures] = {};
   bool trained_ = false;
+  bool alarm_ = false;
   int streak_ = 0;
+  int clear_streak_ = 0;
 };
 
 }  // namespace vibemon

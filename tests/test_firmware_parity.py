@@ -33,8 +33,12 @@ def test_features_and_scores_match_python(binary):
     baseline = [m.window().astype(np.float32) for _ in range(20)]
     # A dropout during learning: both sides must leave it out of the baseline.
     baseline[5] = m.dead_sensor_window().astype(np.float32)
-    tests = [m.window(f, 1.0).astype(np.float32)
-             for f in ("healthy", "imbalance", "misalignment", "bearing", "looseness")]
+    # Run through Detector.update() in order on both sides: raise an alarm, hold it through
+    # a healthy dip, clear it after enough healthy windows, then the other fault types.
+    seq = (["healthy"] + ["bearing"] * 3 + ["healthy", "bearing"] + ["healthy"] * 3
+           + ["imbalance", "misalignment", "looseness"])
+    expected_alarm = [0, 0, 0, 1, 1, 1, 1, 1, 0]
+    tests = [m.window(f, 1.0).astype(np.float32) for f in seq]
     tests.append(m.stopped_window().astype(np.float32))
     tests.append(m.dead_sensor_window().astype(np.float32))
     lines = [f"{len(baseline)} {len(baseline[0])}"]
@@ -49,12 +53,17 @@ def test_features_and_scores_match_python(binary):
         f = extract(w)
         np.testing.assert_allclose(row[:7], f.values, rtol=2e-3, atol=1e-7,
                                    err_msg=str(FEATURE_NAMES))
+    py_alarm = []
     for w, row in zip(tests, rows[len(baseline):], strict=True):
         score, driver = det.score(extract(w))
         assert row[7] == pytest.approx(score, rel=2e-2)
         assert FEATURE_NAMES[int(row[8])] == driver
         assert bool(row[9]) == det.is_idle(extract(w))
         assert bool(row[10]) == det.is_sensor_fault(extract(w))
+        py_alarm.append(det.update(extract(w)).alarm)
+    cpp_alarm = [bool(r[11]) for r in rows[len(baseline):]]
+    assert cpp_alarm == py_alarm
+    assert cpp_alarm[: len(expected_alarm)] == [bool(a) for a in expected_alarm]
     assert rows[-2][9] == 1, "stopped window should be idle in C++ too"
     assert rows[-2][10] == 0, "stopped window is not a sensor fault"
     assert rows[-1][10] == 1, "flat-lined window should be a sensor fault in C++ too"

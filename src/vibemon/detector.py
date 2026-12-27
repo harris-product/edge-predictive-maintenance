@@ -3,7 +3,11 @@
 No labelled fault data needed: the detector learns a baseline from the
 machine running normally (robust median / MAD per feature), scores each
 new window by its largest deviation, and only alarms when that holds for
-several windows in a row, so one bump doesn't page anyone.
+several windows in a row, so one bump doesn't page anyone. Once raised, an
+alarm holds until the score has stayed below a lower clear threshold for the
+same number of windows, so a fault hovering near the threshold, or one that
+dips for a window, doesn't flap between alarm and ok and page people again
+every time it comes back.
 
 A machine that has been switched off is not a fault. When overall vibration
 drops well below the healthy baseline, the window is reported as idle and
@@ -48,7 +52,8 @@ class Verdict:
 @dataclass
 class Detector:
     threshold: float = 6.0  # robust z-score
-    consecutive: int = 3  # windows above threshold before alarming
+    consecutive: int = 3  # windows above threshold before alarming, and below clear to clear
+    clear_threshold: float = 4.5  # an alarm clears only once the score stays below this
     idle_ratio: float = 0.2  # RMS below this fraction of baseline RMS = machine stopped
     # RMS (g) below this = flat-lined sensor. The MPU6050's own noise floor is ~4 mg RMS,
     # so a working sensor on a stopped machine stays well above it.
@@ -56,6 +61,25 @@ class Detector:
     median: np.ndarray | None = None
     scale: np.ndarray | None = None
     _streak: int = field(default=0, init=False)
+    _clear_streak: int = field(default=0, init=False)
+    _alarm_driver: str | None = field(default=None, init=False)  # set while an alarm is latched
+
+    def __post_init__(self) -> None:
+        if self.clear_threshold > self.threshold:
+            raise ValueError(
+                f"clear_threshold ({self.clear_threshold}) must not be above "
+                f"threshold ({self.threshold}), or an alarm could never clear"
+            )
+
+    @property
+    def alarming(self) -> bool:
+        return self._alarm_driver is not None
+
+    def reset(self) -> None:
+        """Forget any run of high windows and clear a latched alarm."""
+        self._streak = 0
+        self._clear_streak = 0
+        self._alarm_driver = None
 
     @property
     def trained(self) -> bool:
@@ -94,13 +118,26 @@ class Detector:
             raise RuntimeError("Detector has no baseline yet")
         if self.is_sensor_fault(f):
             # No data says nothing about the machine; don't let it count either way.
-            self._streak = 0
+            self.reset()
             return Verdict(0.0, "rms", False, None, sensor_fault=True)
         if self.is_idle(f):
-            # A stop is not a fault, and it breaks any run of high windows.
-            self._streak = 0
+            # A stop is not a fault: it breaks any run of high windows and clears an alarm.
+            # If the fault is still there on restart, it re-alarms after `consecutive` windows.
+            self.reset()
             return Verdict(0.0, "rms", False, None, idle=True)
         s, driver = self.score(f)
         self._streak = self._streak + 1 if s > self.threshold else 0
-        alarm = self._streak >= self.consecutive
-        return Verdict(round(s, 2), driver, alarm, HINTS.get(driver) if alarm else None)
+        if not self.alarming:
+            if self._streak >= self.consecutive:
+                self._alarm_driver = driver
+                self._clear_streak = 0
+        else:
+            self._clear_streak = self._clear_streak + 1 if s < self.clear_threshold else 0
+            if self._clear_streak >= self.consecutive:
+                self.reset()
+            elif s > self.threshold:
+                self._alarm_driver = driver  # hint follows the latest clearly-high window
+        # While latched through a dip, the hint stays with what raised the alarm,
+        # not whichever feature happens to be largest in a near-normal window.
+        hint = HINTS.get(self._alarm_driver) if self.alarming else None
+        return Verdict(round(s, 2), driver, self.alarming, hint)

@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from vibemon.demo import run
-from vibemon.detector import Detector
-from vibemon.features import extract
+from vibemon.detector import HINTS, Detector
+from vibemon.features import Features, extract
 from vibemon.synth import Machine
 
 
@@ -130,3 +130,68 @@ def test_baseline_of_mostly_dead_sensor_is_refused():
     windows += [extract(m.dead_sensor_window()) for _ in range(55)]
     with pytest.raises(ValueError, match="55 dropped as sensor faults"):
         Detector().fit(windows)
+
+
+def _at(det, z, feature=0):
+    """A window scoring exactly z on one feature and 0 on the rest."""
+    v = det.median.copy()
+    v[feature] += z * det.scale[feature]
+    return Features(v)
+
+
+def test_alarm_holds_until_score_stays_below_clear_threshold():
+    m, det = trained()
+    band = 3  # band_10_40: above baseline RMS, so never idle
+    for _ in range(det.consecutive):
+        v = det.update(_at(det, 10, band))
+    assert v.alarm
+    # Between clear and alarm thresholds: not enough to raise an alarm, but it holds one.
+    for _ in range(10):
+        assert det.update(_at(det, 5, band)).alarm
+    # A healthy window or two isn't enough; `consecutive` of them in a row is.
+    assert det.update(_at(det, 1, band)).alarm
+    assert det.update(_at(det, 5, band)).alarm  # breaks the clear run
+    for _ in range(det.consecutive - 1):
+        assert det.update(_at(det, 1, band)).alarm
+    assert not det.update(_at(det, 1, band)).alarm
+    # Once cleared, it takes a full run above threshold to alarm again.
+    for _ in range(det.consecutive - 1):
+        assert not det.update(_at(det, 10, band)).alarm
+    assert det.update(_at(det, 10, band)).alarm
+
+
+def test_fault_near_threshold_raises_one_alarm_not_many():
+    # Moderate misalignment scores around the threshold. Before hysteresis this raised
+    # 20 separate alarms in 200 windows; it should be one alarm that stays up.
+    m = Machine(seed=4)
+    det = Detector().fit([extract(m.window()) for _ in range(30)])
+    alarms = [det.update(extract(m.window("misalignment", 0.4))).alarm for _ in range(200)]
+    pairs = zip([False, *alarms[:-1]], alarms, strict=True)
+    raises = sum(1 for prev, cur in pairs if cur and not prev)
+    assert raises == 1
+    assert alarms[-1]
+
+
+def test_hint_stays_with_what_raised_the_alarm():
+    m, det = trained()
+    for _ in range(det.consecutive):
+        v = det.update(extract(m.window("bearing", 1.0)))
+    assert v.alarm and "bearing" in v.hint
+    # A near-normal window keeps the alarm and its hint, whatever its own largest feature is.
+    v = det.update(extract(m.window()))
+    assert v.alarm and v.hint == HINTS["band_250_500"]
+
+
+def test_stop_clears_a_latched_alarm():
+    m, det = trained()
+    for _ in range(det.consecutive):
+        v = det.update(extract(m.window("bearing", 1.0)))
+    assert v.alarm and det.alarming
+    assert det.update(extract(m.stopped_window())).idle
+    assert not det.alarming
+    assert not det.update(extract(m.window())).alarm
+
+
+def test_clear_threshold_above_threshold_is_refused():
+    with pytest.raises(ValueError, match="could never clear"):
+        Detector(threshold=6.0, clear_threshold=7.0)
