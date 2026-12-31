@@ -17,6 +17,11 @@ A sensor that has come loose, lost power or stopped answering on I2C returns
 the same value every sample. That isn't a quiet machine, it's no data, so a
 window flatter than the sensor's own noise floor is reported as a sensor
 fault. Those windows are also kept out of the baseline.
+
+The machine may also be stopped for part of the learning phase (after a relearn
+at the end of maintenance, before it's started up). Those windows are dropped
+from the baseline too, judged against the loud end of what was recorded, so a
+baseline is never learned from the off-state.
 """
 
 from __future__ import annotations
@@ -86,10 +91,17 @@ class Detector:
         return self.median is not None
 
     def fit(self, baseline: list[Features]) -> Detector:
-        usable = [f for f in baseline if not self.is_sensor_fault(f)]
+        live = [f for f in baseline if not self.is_sensor_fault(f)]
+        # Drop windows where the machine was stopped. The reference is the 90th percentile
+        # RMS, not the median, so it is still a running level when the machine was off for
+        # most of the learning phase; one bump during learning can't move it.
+        ref = np.percentile([f.values[0] for f in live], 90) if live else 0.0
+        usable = [f for f in live if f.values[0] >= self.idle_ratio * ref]
         if len(usable) < 10:
-            dropped = len(baseline) - len(usable)
-            extra = f" ({dropped} dropped as sensor faults)" if dropped else ""
+            faults, stopped = len(baseline) - len(live), len(live) - len(usable)
+            parts = [f"{faults} dropped as sensor faults"] if faults else []
+            parts += [f"{stopped} dropped as machine stopped"] if stopped else []
+            extra = f" ({', '.join(parts)})" if parts else ""
             raise ValueError(
                 f"Need at least 10 healthy windows to learn a baseline, got {len(usable)}{extra}"
             )

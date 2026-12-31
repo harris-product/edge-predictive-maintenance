@@ -132,6 +132,37 @@ def test_baseline_of_mostly_dead_sensor_is_refused():
         Detector().fit(windows)
 
 
+@pytest.mark.parametrize("stopped", [10, 35, 45])
+def test_baseline_ignores_stopped_machine_windows(stopped):
+    # Relearn after maintenance, machine started partway through the learning minute.
+    # Before this, 30+ stopped windows out of 60 made the off-state the baseline and
+    # healthy running alarmed on almost every window.
+    m = Machine(seed=1)
+    running = [extract(m.window()) for _ in range(60 - stopped)]
+    clean = Detector().fit(running)
+    det = Detector().fit([extract(m.stopped_window()) for _ in range(stopped)] + running)
+    np.testing.assert_allclose(det.median, clean.median)
+    np.testing.assert_allclose(det.scale, clean.scale)
+    assert not any(det.update(extract(m.window())).alarm for _ in range(100))
+    assert det.update(extract(m.stopped_window())).idle
+
+
+def test_baseline_of_mostly_stopped_machine_is_refused():
+    m = Machine()
+    windows = [extract(m.stopped_window()) for _ in range(52)]
+    windows += [extract(m.window()) for _ in range(8)]
+    with pytest.raises(ValueError, match="got 8 \(52 dropped as machine stopped\)"):
+        Detector().fit(windows)
+
+
+def test_stopped_windows_kept_in_baseline_when_idle_disabled():
+    m = Machine()
+    windows = [extract(m.stopped_window()) for _ in range(20)]
+    windows += [extract(m.window()) for _ in range(20)]
+    det = Detector(idle_ratio=0.0).fit(windows)
+    assert det.median[0] < Detector().fit(windows).median[0]
+
+
 def _at(det, z, feature=0):
     """A window scoring exactly z on one feature and 0 on the rest."""
     v = det.median.copy()

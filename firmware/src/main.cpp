@@ -2,7 +2,9 @@
 //
 // 1. Samples the accelerometer's z axis at 1 kHz into 1024-sample windows.
 // 2. Learns a baseline from the first kBaselineWindows windows (machine running normally)
-//    and stores it in flash, so it survives reboots.
+//    and stores it in flash, so it survives reboots. Windows where the machine was stopped
+//    are left out; if fewer than 10 running windows remain, it tries again with the next
+//    kBaselineWindows windows.
 // 3. Scores each new window and publishes features, score and alarm state over MQTT.
 //    An alarm holds until the score has been back below a lower clear threshold for a few
 //    windows, so a fault hovering near the threshold doesn't flap between alarm and ok.

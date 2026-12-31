@@ -24,6 +24,8 @@ MPU6050 ──I²C 1 kHz──► ESP32: 1024-sample window
 
 An alarm clears with hysteresis: once raised (score above 6 for 3 windows), it stays up until the score has been below 4.5 for 3 windows in a row. A fault that hovers around the threshold, or dips for a window, is one alarm, not a new one every few seconds. A stop or a sensor fault clears it; if the fault is still there when the machine restarts, it re-alarms within 3 windows.
 
+Windows where the machine is stopped are also left out of the baseline, so relearning after maintenance works even if the motor is only started partway through the learning minute. "Stopped" is judged against the loud end of what was recorded (20% of the 90th-percentile RMS), so it holds even when the machine was off for most of that minute. If fewer than 10 running windows are left, the ESP32 starts learning again. If the machine is off for the whole minute, it can still learn the off-state, so start the machine before you relearn.
+
 `sensor_fault` means there's no usable data: the signal is flatter than the MPU6050's own noise floor (a loose wire or a sensor that reset reads the same value every sample), or more than 1% of I²C reads in the window failed. Without this, a dead sensor looks exactly like a stopped machine and the dashboard shows "idle" forever. Fault windows are never scored or learned from, and the ESP32 re-wakes the sensor after each one.
 
 No labelled fault data is needed. The detector only learns "normal" and flags sustained departures. The feature that moved most gives a first hint at the cause:
@@ -43,7 +45,7 @@ These are indicative hints, not a diagnosis. A vibration analyst still confirms.
 git clone https://github.com/harris-product/edge-predictive-maintenance
 cd edge-predictive-maintenance
 pip install -e ".[dev]"
-pytest                          # 23 tests, including C++/Python parity (needs g++)
+pytest                          # 28 tests, including C++/Python parity (needs g++)
 vibemon-demo --fault bearing    # also: imbalance, misalignment, looseness
 ```
 

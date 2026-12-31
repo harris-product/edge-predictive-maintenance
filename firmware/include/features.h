@@ -92,12 +92,22 @@ class Detector {
 
   bool trained() const { return trained_; }
 
-  // Learns the baseline, ignoring flat-lined (sensor fault) windows. Returns false,
+  // Learns the baseline, ignoring flat-lined (sensor fault) windows and windows where the
+  // machine was stopped (RMS below idle_ratio x the 90th percentile RMS, so a machine that
+  // was off for most of the learning phase still can't become the baseline). Returns false,
   // and stays untrained, if fewer than 10 usable windows remain.
   bool fit(const std::vector<std::vector<float>>& baseline) {
-    std::vector<const std::vector<float>*> usable;
+    std::vector<const std::vector<float>*> live;
+    std::vector<float> rms;
     for (const auto& row : baseline)
-      if (!sensor_fault(row.data())) usable.push_back(&row);
+      if (!sensor_fault(row.data())) {
+        live.push_back(&row);
+        rms.push_back(row[0]);
+      }
+    const float ref = rms.empty() ? 0.0f : percentile(rms, 0.9f);
+    std::vector<const std::vector<float>*> usable;
+    for (const auto* row : live)
+      if ((*row)[0] >= idle_ratio * ref) usable.push_back(row);
     if (usable.size() < 10) return false;
     for (std::size_t f = 0; f < kNumFeatures; ++f) {
       std::vector<float> col;
@@ -178,6 +188,14 @@ class Detector {
     std::sort(v.begin(), v.end());
     const std::size_t n = v.size();
     return n % 2 ? v[n / 2] : 0.5f * (v[n / 2 - 1] + v[n / 2]);
+  }
+  // Linear interpolation between closest ranks, as numpy.percentile does by default.
+  static float percentile(std::vector<float> v, float q) {
+    std::sort(v.begin(), v.end());
+    const float pos = q * static_cast<float>(v.size() - 1);
+    const std::size_t lo = static_cast<std::size_t>(pos);
+    const std::size_t hi = std::min(lo + 1, v.size() - 1);
+    return v[lo] + (pos - static_cast<float>(lo)) * (v[hi] - v[lo]);
   }
   float median_[kNumFeatures] = {};
   float scale_[kNumFeatures] = {};
