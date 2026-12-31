@@ -33,6 +33,8 @@ def test_features_and_scores_match_python(binary):
     baseline = [m.window().astype(np.float32) for _ in range(20)]
     # A dropout during learning: both sides must leave it out of the baseline.
     baseline[5] = m.dead_sensor_window().astype(np.float32)
+    # Machine not started yet for the first windows of learning: both sides drop them too.
+    baseline = [m.stopped_window().astype(np.float32) for _ in range(12)] + baseline
     # Run through Detector.update() in order on both sides: raise an alarm, hold it through
     # a healthy dip, clear it after enough healthy windows, then the other fault types.
     seq = (["healthy"] + ["bearing"] * 3 + ["healthy", "bearing"] + ["healthy"] * 3
